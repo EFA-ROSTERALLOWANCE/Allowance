@@ -99,6 +99,13 @@ is such an edge: that time is a slip and the hotel meal rules above own it, so
 the window must never reach across one (or the stay's meals are paid twice).
 The `>30` test itself is unchanged.
 
+**No accommodation, no ground-duty meals (Cl. 6.22).** A ground duty away from
+base attracts meals only when accommodation is involved: its pattern must have
+at least one hotel (`getHotels(day).length`). A day trip out to a sim or course
+at another port and home the same day earns DHA but no meals. All three
+ground-meal sites (both main-app engines and the bulk app's) gate on this — keep
+them in step.
+
 ### Carried In is not always additive
 
 The header's two carry figures are not symmetrical, and only one of them can be

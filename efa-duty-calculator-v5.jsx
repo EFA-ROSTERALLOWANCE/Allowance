@@ -7,7 +7,7 @@ import { useState, useEffect } from "react";
 // change the user gets: +0.0.1 for a small change (a fix, a wording or layout
 // tweak), +0.1.0 for a bigger one (a new feature or tab, a change to how pay is
 // worked out); a minor bump resets the patch (1.4.3 → 1.5.0).
-const APP_VERSION = "1.22.0";
+const APP_VERSION = "1.23.0";
 
 // ─── EA 2025 ──────────────────────────────────────────────────────────────────
 const INDEX_YEARS = [
@@ -1563,7 +1563,11 @@ function calcAllowances(day, role, yearIdx, tripDate) {
   // Ground duties at base don't earn meal allowances.
   const baseSecA = day.sectors.find(s => s.depAirport);
   const tripBaseA = baseSecA?.depAirport;
-  day.sectors.forEach((sec, idx) => {
+  // Cl. 6.22: a ground duty away from base attracts meal allowances only when
+  // accommodation is involved — i.e. its pattern includes a hotel stay. A day
+  // trip to a sim or course at another port, out and back with no hotel, earns
+  // DHA but no meals.
+  if (allHotels.length) day.sectors.forEach((sec, idx) => {
     if (!sec.isGroundDuty) return;
     if (sec.aSignOn == null || sec.aSignOff == null) return;
     const code = (sec.flightNo || "").trim();
@@ -1849,7 +1853,11 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   // Ground duties at base don't earn meal allowances.
   const baseSecC = day.sectors.find(s => s.depAirport);
   const tripBaseC = baseSecC?.depAirport;
-  day.sectors.forEach((sec, idx) => {
+  // Cl. 6.22: a ground duty away from base attracts meal allowances only when
+  // accommodation is involved — i.e. its pattern includes a hotel stay. A day
+  // trip to a sim or course at another port, out and back with no hotel, earns
+  // DHA but no meals.
+  if (allHotelsB.length) day.sectors.forEach((sec, idx) => {
     if (!sec.isGroundDuty) return;
     if (sec.aSignOn == null || sec.aSignOff == null) return;
     const code = (sec.flightNo || "").trim();
