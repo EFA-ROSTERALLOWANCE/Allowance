@@ -1406,7 +1406,11 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   const GROUND_MEAL_EXCLUDE = /^(MD|V\d|AX|LJ|LA|CLRD|LZR|LZ|LW)\b/i;
   const baseSec = day.sectors.find(s => s.depAirport);
   const tripBase = baseSec?.depAirport;
-  day.sectors.forEach((sec, idx) => {
+  // Cl. 6.22: a ground duty away from base attracts meal allowances only when
+  // accommodation is involved — i.e. its pattern includes a hotel stay. A day
+  // trip to a sim or course at another port, out and back with no hotel, earns
+  // DHA but no meals.
+  if (allHotels.length) day.sectors.forEach((sec, idx) => {
     if (!sec.isGroundDuty) return;
     if (sec.aSignOn == null || sec.aSignOff == null) return;
     const code = (sec.flightNo || "").trim();
