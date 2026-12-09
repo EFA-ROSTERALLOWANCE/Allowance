@@ -169,6 +169,18 @@ throughout. The parser stores the actual in `carriedIn/OutCredit` and the
 header's own values in `carriedIn/OutCreditPlanned`. On the parity surface —
 byte-identical in both sources.
 
+A **carry-out split at midnight** is priced in actuals too (`splitTail` in
+`carryActualCredit`). When no run of whole trailing duties matches the duty
+carry, the remainder must be the tail of one duty cut at its release port's
+local midnight (checked: `Rls − remainder` lands exactly on 00:00, else the
+planned figure stands). Only block after that instant is carried — operating at
+1:1, positioning at 0.5, unrounded. BP3775 (Quach) carries out 6:49 of the
+1 Nov QF002 SIN→SYD positioning duty: header 3:18 planned, actual 3:09.5, which
+leaves 0:35.5 in the BP, 71:10 credit, and ADD HR PAY $404.02 to the cent at
+the 3–5y captain rate. A carry string can therefore hold a half minute
+("3:09.5"), so every reader parses minutes with `parseFloat`. A carry-IN split
+at midnight (BP3721) still uses the planned figure.
+
 Only a selected BP has a sign-on rule to apply; a plain calendar month view has
 no patterns of its own, so it stays date-based.
 
