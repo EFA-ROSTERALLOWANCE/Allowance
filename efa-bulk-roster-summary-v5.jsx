@@ -1607,7 +1607,7 @@ function carriedInAddHrs(hdr, kind) {
   if (!hdr) return 0;
   const hm = (s) => {
     if (!s || typeof s !== "string") return 0;
-    const p = s.trim().split(":").map(n => parseInt(n, 10));
+    const p = s.trim().split(":").map(n => parseFloat(n));
     if (p.length !== 2 || Number.isNaN(p[0]) || Number.isNaN(p[1])) return 0;
     return p[0] + p[1] / 60;
   };
@@ -1658,7 +1658,9 @@ function carryActualCredit(patternText, bpStart, carry) {
     if (!mm) return null;
     return (mm[1] ? -1 : 1) * (parseInt(mm[2], 10) * 60 + parseInt(mm[3], 10));
   };
-  const fmt = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  // A split positioning sector can leave half a minute ("3:09.5"); every
+  // reader of these strings parses the minutes with parseFloat.
+  const fmt = (t) => { const m = t % 60; return `${Math.floor(t / 60)}:${m < 10 ? "0" : ""}${m}`; };
   const hhmm = (s) => parseInt(s.slice(0, 2), 10) * 60 + parseInt(s.slice(2), 10);
 
   // Parse every pattern into its duty periods.
@@ -1680,10 +1682,10 @@ function carryActualCredit(patternText, bpStart, carry) {
                    depTime: f[6], arrTime: f[8], blk: mins(blkStr) });
         continue;
       }
-      const r = ln.match(/Rpt\s+(\d{4})\s+Rls\s+\d{4}(.*)$/);
+      const r = ln.match(/Rpt\s+(\d{4})\s+Rls\s+(\d{4})(.*)$/);
       if (r) {
-        const t = r[2].match(/-?\d{1,3}:\d{2}/g) || [];
-        if (cur.length && t.length >= 3) duties.push({ sectors: cur, duty: mins(t[t.length - 2]), rpt: r[1] });
+        const t = r[3].match(/-?\d{1,3}:\d{2}/g) || [];
+        if (cur.length && t.length >= 3) duties.push({ sectors: cur, duty: mins(t[t.length - 2]), rpt: r[1], rls: r[2] });
         cur = [];
       }
     }
@@ -1728,6 +1730,53 @@ function carryActualCredit(patternText, bpStart, carry) {
     return t;
   };
 
+  // A carry-out that ends part-way through a duty: Qantas splits that duty at
+  // local midnight of its release port and carries only the part after it.
+  // BP3775 (Quach) carries out 6:49 of the 1 Nov QF002 SIN→SYD positioning
+  // duty (Rls 0649 SYD). The header's 3:18 is planned; payroll paid ADD HR PAY
+  // on the actual — 0.5 × the 6:19 of block after SYD midnight = 3:09.5,
+  // leaving 0:35.5 in BP3775 (71:10 credit, $404.02 to the cent). Returns null
+  // unless the split lands exactly on the release port's local midnight.
+  const absMin = (date, t, port) =>
+    Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)) / 60000
+    + hhmm(t) - getUtcOffsetHours(port, date) * 60;
+  const splitTail = (duties, target) => {
+    let sum = 0;
+    for (let i = duties.length - 1; i >= 0; i--) {
+      const d = duties[i];
+      if (d.duty == null) return null;
+      if (sum + d.duty <= target) { sum += d.duty; continue; }
+      const part = target - sum;
+      const lastSec = d.sectors[d.sectors.length - 1];
+      if (!d.rls) return null;
+      if (((hhmm(d.rls) - part) % 1440 + 1440) % 1440 !== 0) return null;
+      const later = credOf(duties.slice(i + 1));
+      if (later == null) return null;
+      const spans = [];
+      for (const s of d.sectors) {
+        if (!findAirport(s.dep) || !findAirport(s.arr)) return null;
+        const dep = absMin(s.date, s.depTime, s.dep);
+        let arr = absMin(s.date, s.arrTime, s.arr);
+        while (arr <= dep) arr += 1440;
+        spans.push({ s, dep, arr });
+      }
+      const lastArr = spans[spans.length - 1].arr;
+      const split = lastArr + ((hhmm(d.rls) - hhmm(lastSec.arrTime)) % 1440 + 1440) % 1440 - part;
+      let c = 0;
+      for (const { s, dep, arr } of spans) {
+        if (arr <= split) continue;
+        const sc = secCredit(s);
+        if (sc == null) return null;
+        if (dep >= split) { c += sc; continue; }
+        const pos = s.marker === "P" || s.marker === "A";
+        if (s.dep === s.arr) { if (pos) continue; return null; }
+        c += pos ? (arr - split) * 0.5 : (arr - split);
+      }
+      return later + c;
+    }
+    return null;
+  };
+
   const inDuty = mins(carry.inDuty);
   if (inDuty > 0) {
     for (const duties of patterns) {
@@ -1765,7 +1814,7 @@ function carryActualCredit(patternText, bpStart, carry) {
       const last = duties[duties.length - 1].sectors;
       if (last[last.length - 1].date < addDays(bpEnd, -1)) continue;
       const carried = tail(duties, outDuty);
-      const c = carried ? credOf(carried) : null;
+      const c = carried ? credOf(carried) : splitTail(duties, outDuty);
       if (c == null) continue;
       res.outCredit = fmt(c);
       break;
@@ -2649,7 +2698,7 @@ function processRoster(text, yearIdx, fallbackName) {
   // we add what belongs in this BP (CIn) and subtract what leaves (COut).
   const hm2h = (s) => {
     if (!s || typeof s !== "string") return 0;
-    const parts = s.trim().split(":").map(n => parseInt(n, 10));
+    const parts = s.trim().split(":").map(n => parseFloat(n));
     if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return 0;
     return parts[0] + parts[1] / 60;
   };
