@@ -114,8 +114,8 @@ stays at one port. BP3775 (Peters) slips SYD 20:55, HKG, then SYD 21:52:
 payroll paid both SYD stays without an incidental (CR MEALS ATO 130.00 and
 191.70), where summing every SYD stay in the pattern to 42.8 h had paid one.
 A chain of stays at one port with no other port between still accumulates.
-That is the only payslip evidence either way, so re-check this rule against
-the next payslip whose pattern revisits a port.
+The user confirmed the rule (18 Dec 2026): the 24 h must be in a row at one
+port, and being separated by another port restarts the count.
 
 ### A top-schedule row that repeats a pattern sector is dropped, not its codes
 
