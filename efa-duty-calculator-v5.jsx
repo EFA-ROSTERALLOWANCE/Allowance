@@ -7,7 +7,7 @@ import { useState, useEffect } from "react";
 // change the user gets: +0.0.1 for a small change (a fix, a wording or layout
 // tweak), +0.1.0 for a bigger one (a new feature or tab, a change to how pay is
 // worked out); a minor bump resets the patch (1.4.3 → 1.5.0).
-const APP_VERSION = "1.23.1";
+const APP_VERSION = "1.24.0";
 
 // ─── EA 2025 ──────────────────────────────────────────────────────────────────
 const INDEX_YEARS = [
@@ -1609,13 +1609,19 @@ function calcAllowances(day, role, yearIdx, tripDate) {
   });
 
   // ── Per-port incidentals ──
+  // Only CONSECUTIVE stays at one port are summed. A pattern that returns to
+  // a port after visiting another starts a fresh count there: BP3775
+  // (Peters) slips SYD 20:55, then HKG, then SYD 21:52 — payroll paid each SYD
+  // stay with no incidental (CR MEALS ATO 130.00 and 191.70), where summing
+  // the two SYD slips to 42.8h had paid one.
   // Sum total time spent at each non-base port across all hotels at that port.
   // Pay 1 incidental per 24h at that port's zone rate (so a 4-day MEL course
   // earns domestic incidentals, while a multi-port trip pays each port at
   // its own zone rate). See bulk app and calcAllowancesByDate for rationale.
   {
-    const portTotals = {};
-    allHotels.forEach((hotel) => {
+    const portTotals = {};   // `${port}#${run}` → { port, totalMin, firstDate, zone }
+    let portRun = 0, prevPort = null;
+    [...allHotels].sort((a, b) => (a.afterSectorIdx ?? 0) - (b.afterSectorIdx ?? 0)).forEach((hotel) => {
       if (!hotel.hotelCheckIn || !hotel.hotelCheckOut) return;
       const ci = parseTime(hotel.hotelCheckIn), co = parseTime(hotel.hotelCheckOut);
       if (ci == null || co == null) return;
@@ -1629,16 +1635,19 @@ function calcAllowances(day, role, yearIdx, tripDate) {
       const port = hotelSec?.arrAirport || day.destination || "";
       if (!port) return;
       const zone = zoneFrom(port, hotel.hotelFrom || hotel.hotelTo) || "domestic";
-      if (!portTotals[port]) {
-        portTotals[port] = { totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
+      if (port !== prevPort) { portRun++; prevPort = port; }
+      const runKey = `${port}#${portRun}`;
+      if (!portTotals[runKey]) {
+        portTotals[runKey] = { port, totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
       }
-      portTotals[port].totalMin += tot;
-      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[port].firstDate) {
-        portTotals[port].firstDate = hotel.hotelFrom;
+      portTotals[runKey].totalMin += tot;
+      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[runKey].firstDate) {
+        portTotals[runKey].firstDate = hotel.hotelFrom;
       }
     });
     let pIdx = 0;
-    Object.entries(portTotals).forEach(([port, info]) => {
+    Object.values(portTotals).forEach((info) => {
+      const port = info.port;
       if (info.totalMin < 24 * 60) return;
       const incQty = Math.floor(info.totalMin / (24 * 60));
       const dest = (getDestinations(info.firstDate)[info.zone]) || getDestinations(info.firstDate).domestic;
@@ -1896,6 +1905,11 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   });
 
   // ── Per-port incidentals ──
+  // Only CONSECUTIVE stays at one port are summed. A pattern that returns to
+  // a port after visiting another starts a fresh count there: BP3775
+  // (Peters) slips SYD 20:55, then HKG, then SYD 21:52 — payroll paid each SYD
+  // stay with no incidental (CR MEALS ATO 130.00 and 191.70), where summing
+  // the two SYD slips to 42.8h had paid one.
   // Sum total time spent at each non-base port across all hotels at that port.
   // Pay 1 incidental per 24h at that port's zone rate. Examples:
   //  • 4-day MEL course (3×16h hotels = 48h): 2 domestic incidentals.
@@ -1906,8 +1920,9 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   // trip-level span approach (used one rate for the whole trip even when the
   // pilot visited multiple zones).
   {
-    const portTotals = {};
-    allHotelsB.forEach((hotel) => {
+    const portTotals = {};   // `${port}#${run}` → { port, totalMin, firstDate, zone }
+    let portRun = 0, prevPort = null;
+    [...allHotelsB].sort((a, b) => (a.afterSectorIdx ?? 0) - (b.afterSectorIdx ?? 0)).forEach((hotel) => {
       if (!hotel.hotelCheckIn || !hotel.hotelCheckOut) return;
       const ci = parseTime(hotel.hotelCheckIn), co = parseTime(hotel.hotelCheckOut);
       if (ci == null || co == null) return;
@@ -1921,16 +1936,19 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
       const port = hotelSec?.arrAirport || day.destination || "";
       if (!port) return;
       const zone = zoneFrom(port, hotel.hotelFrom || hotel.hotelTo) || "domestic";
-      if (!portTotals[port]) {
-        portTotals[port] = { totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
+      if (port !== prevPort) { portRun++; prevPort = port; }
+      const runKey = `${port}#${portRun}`;
+      if (!portTotals[runKey]) {
+        portTotals[runKey] = { port, totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
       }
-      portTotals[port].totalMin += tot;
-      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[port].firstDate) {
-        portTotals[port].firstDate = hotel.hotelFrom;
+      portTotals[runKey].totalMin += tot;
+      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[runKey].firstDate) {
+        portTotals[runKey].firstDate = hotel.hotelFrom;
       }
     });
     let incIdx = 0;
-    Object.entries(portTotals).forEach(([port, info]) => {
+    Object.values(portTotals).forEach((info) => {
+      const port = info.port;
       if (info.totalMin < 24 * 60) return;
       const incQty = Math.floor(info.totalMin / (24 * 60));
       const dest = (getDestinations(info.firstDate)[info.zone]) || getDestinations(info.firstDate).domestic;
@@ -3332,7 +3350,13 @@ function parseQantasRoster(text) {
   // If the same normalized code appears in multiple places (e.g. pattern block + top schedule),
   // keep only the first occurrence and remove duplicate standalone days.
   {
-    const normCode = c => (c || "").toUpperCase().replace(/\(T\)$/,"").trim();
+    // SIM409E(S) on the top schedule is the same sim as the pattern's
+    // &SIM409E (BP3775, 11 Oct) — strip any one-letter suffix, not just (T).
+    const normCode = c => (c || "").toUpperCase().replace(/\([A-Z]\)$/,"").trim();
+    // A dropped duplicate still carries the row's Code-column markers (the
+    // OL48 call-in sits on that SIM409E(S) row): keep them, lose the sectors.
+    const dropDup = d => ({ ...emptyDay(), extraDdo: d.extraDdo || 0, extraDva: d.extraDva || 0,
+                            ...(d.ol13Reserve ? { ol13Reserve: true } : {}) });
     const seen = new Set();
     // First pass: collect codes from pattern-block trips (multi-sector days)
     // Key includes the sector date so the same code on different days doesn't collide.
@@ -3362,7 +3386,7 @@ function parseQantasRoster(text) {
           const c = normCode(sec0.flightNo);
           const dateKey = sec0.sectorDate ? `${c}@${sec0.sectorDate}` : c;
           if (c && seen.has(dateKey)) {
-            wDays[dn] = emptyDay();
+            wDays[dn] = dropDup(day);
           } else if (c) {
             seen.add(dateKey);
           }
@@ -3636,7 +3660,16 @@ function derivePeriod({ allWeeks, rosterBPs, role, aircraft, yos, yosConfirmed, 
             if (!wDays) return;
             DAY_NAMES.forEach((dn, di) => {
               const day = wDays[dn];
-              if (!day || !day.sectors?.[0]?.aSignOn) return;
+              if (!day) return;
+              // A day with no duty of its own can still carry a Code-column
+              // payment — BP3775's 11 Oct OL48 call-in sits on a SIM409E(S) row
+              // that duplicates the pattern's sim, so the row's sectors are
+              // dropped and only the marker is left. List it, or the patterns
+              // stop adding up to the total.
+              const hasSectors = !!day.sectors?.[0]?.aSignOn;
+              const markerLabel = hasSectors ? null
+                : day.extraDdo > 0 ? "Day off call-in" : day.extraDva > 0 ? "Duty variation" : null;
+              if (!hasSectors && !markerLabel) return;
               const tripDate = weekDate(ws, di);
               // tripDate is the pattern's sign-on day (its entry-day key). Own
               // the pattern to the BP/month that contains that day. A pattern
@@ -3648,7 +3681,7 @@ function derivePeriod({ allWeeks, rosterBPs, role, aircraft, yos, yosConfirmed, 
               const allItems = Object.values(byDate).reduce((acc, items) => acc.concat(items), []);
               if (allItems.length === 0) return;
               const tripTotal = allItems.reduce((s, i) => s + i.amount, 0);
-              const secs = day.sectors;
+              const secs = hasSectors ? day.sectors : [];
               const first = secs[0], last = secs[secs.length - 1];
               const depPort = first?.depAirport || "";
               const arrPort = last?.arrAirport || "";
@@ -3666,7 +3699,7 @@ function derivePeriod({ allWeeks, rosterBPs, role, aircraft, yos, yosConfirmed, 
               trips.push({
                 ws, dn, tripFrom, tripTo, route,
                 depPort, arrPort,
-                sectorCount: secs.length, tripTotal,
+                sectorCount: secs.length, tripTotal, markerLabel,
                 isReserve: !!secs[0]?.reservePeriod,
                 items: allItems,
               });
@@ -6133,7 +6166,7 @@ export default function App() {
                             <div style={{padding:"11px 14px",borderRight:"1px solid var(--line)"}}>
                               <div style={{fontSize:12,fontWeight:700,color:"var(--ink)",fontFamily:mono}}>{fmtShort(trip.tripFrom)}{trip.tripFrom!==trip.tripTo?` - ${fmtShort(trip.tripTo)}`:""}</div>
                               {trip.route&&<div style={{fontSize:10,color:"var(--ink2)",fontFamily:mono,marginTop:2}}>{trip.route}</div>}
-                              <div style={{fontSize:9,color:"var(--muted)",fontFamily:mono,marginTop:1}}>{trip.isReserve?"Reserve":`${trip.sectorCount} sector${trip.sectorCount!==1?"s":""}`} · {trip.dn}</div>
+                              <div style={{fontSize:9,color:"var(--muted)",fontFamily:mono,marginTop:1}}>{trip.isReserve?"Reserve":trip.markerLabel?trip.markerLabel:`${trip.sectorCount} sector${trip.sectorCount!==1?"s":""}`} · {trip.dn}</div>
                             </div>
                             <div style={{padding:"11px 14px",borderRight:"1px solid var(--line)"}}>
                               <div style={{display:"flex",flexWrap:"wrap",gap:4}}>

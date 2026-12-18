@@ -106,6 +106,28 @@ at another port and home the same day earns DHA but no meals. All three
 ground-meal sites (both main-app engines and the bulk app's) gate on this — keep
 them in step.
 
+### Incidentals: one run of stays at a port, not the whole pattern
+
+The per-port incidental (one per 24 h of raw slip, in `calcAllowances`,
+`calcAllowancesByDate` and the bulk app's copy) sums only CONSECUTIVE hotel
+stays at one port. BP3775 (Peters) slips SYD 20:55, HKG, then SYD 21:52:
+payroll paid both SYD stays without an incidental (CR MEALS ATO 130.00 and
+191.70), where summing every SYD stay in the pattern to 42.8 h had paid one.
+A chain of stays at one port with no other port between still accumulates.
+That is the only payslip evidence either way, so re-check this rule against
+the next payslip whose pattern revisits a port.
+
+### A top-schedule row that repeats a pattern sector is dropped, not its codes
+
+The parser's dedup pass drops a top-schedule ground duty whose code and date
+already appear in a pattern. `normCode` strips any one-letter suffix, so
+BP3775's `SIM409E(S)` row (OL48) matches the pattern's `&SIM409E` — Qantas's
+Total Duty/Credit leave that row out, and payroll paid DHA without it. The
+dropped day keeps its Code-column markers (`extraDdo`, `extraDva`,
+`ol13Reserve`) because the OL48 call-in sits on that row. Both apps list or
+count such a marker-only day: the main app's PATTERNS shows it as "Day off
+call-in"; the bulk app's `processRoster` does not skip it.
+
 ### Carried In is not always additive
 
 The header's two carry figures are not symmetrical, and only one of them can be
