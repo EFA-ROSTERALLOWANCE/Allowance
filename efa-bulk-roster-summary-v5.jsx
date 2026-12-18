@@ -1442,8 +1442,9 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   });
 
   // ── Per-port incidentals ──
-  // Only CONSECUTIVE stays at one port are summed. A pattern that returns to
-  // a port after visiting another starts a fresh count there: BP3775
+  // Only CONSECUTIVE stays at one port are summed, with no other port between
+  // them — not a stay, not a turnaround. A return to a port after visiting
+  // another starts a fresh count there: BP3775
   // (Peters) slips SYD 20:55, then HKG, then SYD 21:52 — payroll paid each SYD
   // stay with no incidental (CR MEALS ATO 130.00 and 191.70), where summing
   // the two SYD slips to 42.8h had paid one.
@@ -1460,7 +1461,7 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   // visited multiple zones).
   {
     const portTotals = {};   // `${port}#${run}` → { port, totalMin, firstDate, zone }
-    let portRun = 0, prevPort = null;
+    let portRun = 0, prevPort = null, prevIdx = null;
     [...allHotels].sort((a, b) => (a.afterSectorIdx ?? 0) - (b.afterSectorIdx ?? 0)).forEach((hotel) => {
       if (!hotel.hotelCheckIn || !hotel.hotelCheckOut) return;
       const ci = parseTime(hotel.hotelCheckIn), co = parseTime(hotel.hotelCheckOut);
@@ -1476,7 +1477,14 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
       const port = hotelSec?.arrAirport || day.destination || "";
       if (!port) return;
       const zone = zoneFrom(port, hotel.hotelFrom || hotel.hotelTo) || "domestic";
-      if (port !== prevPort) { portRun++; prevPort = port; }
+      // A turnaround via another port between two stays here (HKG hotel,
+      // HKG–BKK–HKG, HKG hotel) also restarts the count: the 24 h must be
+      // spent at this port in a row. Same-port ground duties don't break it.
+      const hIdx = hotel.afterSectorIdx ?? 0;
+      const leftPort = prevIdx != null && day.sectors.slice(prevIdx + 1, hIdx + 1)
+        .some(s => (s.depAirport && s.depAirport !== port) || (s.arrAirport && s.arrAirport !== port));
+      if (port !== prevPort || leftPort) { portRun++; prevPort = port; }
+      prevIdx = hIdx;
       const runKey = `${port}#${portRun}`;
       if (!portTotals[runKey]) {
         portTotals[runKey] = { port, totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };

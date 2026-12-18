@@ -113,9 +113,12 @@ The per-port incidental (one per 24 h of raw slip, in `calcAllowances`,
 stays at one port. BP3775 (Peters) slips SYD 20:55, HKG, then SYD 21:52:
 payroll paid both SYD stays without an incidental (CR MEALS ATO 130.00 and
 191.70), where summing every SYD stay in the pattern to 42.8 h had paid one.
-A chain of stays at one port with no other port between still accumulates.
-The user confirmed the rule (18 Dec 2026): the 24 h must be in a row at one
-port, and being separated by another port restarts the count.
+A chain of stays at one port still accumulates, but only while the pilot
+never leaves it: a stay at another port OR a turnaround via another port
+between two stays (HKG hotel, HKG–BKK–HKG, HKG hotel) restarts the count.
+Same-port ground duties between stays don't break it. The user confirmed the
+rule (18 Dec 2026): the 24 h must be in a row at one port, and being
+separated by another port — turnaround included — restarts it.
 
 ### A top-schedule row that repeats a pattern sector is dropped, not its codes
 
