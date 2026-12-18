@@ -1442,6 +1442,11 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   });
 
   // ── Per-port incidentals ──
+  // Only CONSECUTIVE stays at one port are summed. A pattern that returns to
+  // a port after visiting another starts a fresh count there: BP3775
+  // (Peters) slips SYD 20:55, then HKG, then SYD 21:52 — payroll paid each SYD
+  // stay with no incidental (CR MEALS ATO 130.00 and 191.70), where summing
+  // the two SYD slips to 42.8h had paid one.
   // Sum total time spent at each non-base port across all hotels at that port.
   // Pay 1 incidental per 24h at that port's zone rate — so a 4-day MEL course
   // (3 overnight hotels of 16h each = 48h at MEL) earns 2 domestic incidentals,
@@ -1454,8 +1459,9 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
   // span approach (which used one rate for the whole trip even when the pilot
   // visited multiple zones).
   {
-    const portTotals = {};   // portCode → { totalMin, firstDate, zone }
-    allHotels.forEach((hotel) => {
+    const portTotals = {};   // `${port}#${run}` → { port, totalMin, firstDate, zone }
+    let portRun = 0, prevPort = null;
+    [...allHotels].sort((a, b) => (a.afterSectorIdx ?? 0) - (b.afterSectorIdx ?? 0)).forEach((hotel) => {
       if (!hotel.hotelCheckIn || !hotel.hotelCheckOut) return;
       const ci = parseTime(hotel.hotelCheckIn), co = parseTime(hotel.hotelCheckOut);
       if (ci == null || co == null) return;
@@ -1470,18 +1476,21 @@ function calcAllowancesByDate(day, role, yearIdx, tripDate) {
       const port = hotelSec?.arrAirport || day.destination || "";
       if (!port) return;
       const zone = zoneFrom(port, hotel.hotelFrom || hotel.hotelTo) || "domestic";
-      if (!portTotals[port]) {
-        portTotals[port] = { totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
+      if (port !== prevPort) { portRun++; prevPort = port; }
+      const runKey = `${port}#${portRun}`;
+      if (!portTotals[runKey]) {
+        portTotals[runKey] = { port, totalMin: 0, firstDate: hotel.hotelFrom || hotel.hotelTo, zone };
       }
-      portTotals[port].totalMin += tot;
+      portTotals[runKey].totalMin += tot;
       // Track the earliest date so incidentals can be dated relative to it
-      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[port].firstDate) {
-        portTotals[port].firstDate = hotel.hotelFrom;
+      if (hotel.hotelFrom && hotel.hotelFrom < portTotals[runKey].firstDate) {
+        portTotals[runKey].firstDate = hotel.hotelFrom;
       }
     });
     // Issue incidentals per port — floor(totalMin / 24h) at that port's rate.
     let incIdx = 0;
-    Object.entries(portTotals).forEach(([port, info]) => {
+    Object.values(portTotals).forEach((info) => {
+      const port = info.port;
       if (info.totalMin < 24 * 60) return;
       const incQty = Math.floor(info.totalMin / (24 * 60));
       const dest = (getDestinations(info.firstDate)[info.zone]) || getDestinations(info.firstDate).domestic;
@@ -2286,7 +2295,13 @@ function parseQantasRoster(text) {
   // ground duties (CC, EF, GS, IE, SIM, NTS, PDD…) in the top schedule to be
   // wiped if any same-coded sector existed in a pattern block.
   {
-    const normCode = c => (c || "").toUpperCase().replace(/\(T\)$/,"").trim();
+    // SIM409E(S) on the top schedule is the same sim as the pattern's
+    // &SIM409E (BP3775, 11 Oct) — strip any one-letter suffix, not just (T).
+    const normCode = c => (c || "").toUpperCase().replace(/\([A-Z]\)$/,"").trim();
+    // A dropped duplicate still carries the row's Code-column markers (the
+    // OL48 call-in sits on that SIM409E(S) row): keep them, lose the sectors.
+    const dropDup = d => ({ ...emptyDay(), extraDdo: d.extraDdo || 0, extraDva: d.extraDva || 0,
+                            ...(d.ol13Reserve ? { ol13Reserve: true } : {}) });
     const isFromPattern = day =>
       day.sectors.length > 1 ||
       (day.hotels && day.hotels.length > 0) ||
@@ -2319,7 +2334,7 @@ function parseQantasRoster(text) {
           if (sec0.isAnnualLeave || sec0.reservePeriod) return;
           const c = normCode(sec0.flightNo);
           const dateKey = sec0.sectorDate ? `${c}@${sec0.sectorDate}` : c;
-          if (c && seen.has(dateKey)) wDays[dn] = emptyDay();
+          if (c && seen.has(dateKey)) wDays[dn] = dropDup(day);
           else if (c) seen.add(dateKey);
         }
       });
@@ -2561,7 +2576,12 @@ function processRoster(text, yearIdx, fallbackName) {
     const wDays = weeks[ws];
     DAY_NAMES.forEach((dn, di) => {
       const day = wDays[dn];
-      if (!day || !day.sectors?.[0]?.aSignOn) return;
+      if (!day) return;
+      // A day with no duty of its own can still carry a Code-column payment:
+      // BP3775's 11 Oct OL48 call-in sits on a SIM409E(S) row that duplicates
+      // the pattern's sim, so the parser drops the row's sectors and keeps
+      // only the marker. Skip it and the call-in leaves the total.
+      if (!day.sectors?.[0]?.aSignOn && !(day.extraDdo > 0 || day.extraDva > 0)) return;
       const wsDate = parseDate(ws);
       if (!wsDate) return;
       const tripDate = isoDate(new Date(wsDate.getTime() + di * 86400000));
